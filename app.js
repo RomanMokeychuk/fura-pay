@@ -10,7 +10,6 @@ const CFG=window.FURA_PAY_CONFIG||{};
 const needPassword=/type=(invite|recovery)/.test(location.hash); // посилання із листа-запрошення / відновлення
 const sb=supabase.createClient(CFG.url,CFG.anonKey);
 let state={deals:[],history:[]},profile=null,users=[],tab=0,editing=null,draft=[],timer;
-const known=new Set(); // назви, отримані з FURA CRM
 
 function toast(s){$('toast').textContent=s;$('toast').classList.remove('hidden');clearTimeout(timer);timer=setTimeout(()=>$('toast').classList.add('hidden'),3500)}
 async function fnError(error){try{const b=await error.context.json();return b.error||error.message}catch{return error.message||'Помилка'}}
@@ -96,18 +95,12 @@ function renderSettings(){
     const {error}=await sb.from('profiles').update({active:!u.active}).eq('id',u.id);if(error){toast('Не вдалося змінити доступ');return}toast(u.active?'Доступ вимкнено':'Доступ увімкнено');await load()});
 }
 
-// ---------- Підказка перевізників із FURA CRM ----------
-let searchTimer,lastQuery='';
-$('carrier').addEventListener('input',()=>{clearTimeout(searchTimer);const q=$('carrier').value.trim();if(q.length<2||known.has(q))return;
-  searchTimer=setTimeout(async()=>{if(q===lastQuery)return;lastQuery=q;
-    const {data,error}=await sb.functions.invoke('carriers-search',{body:{q}});
-    if(error||!data){toast('Не вдалося отримати перевізників з FURA');return}
-    data.names.forEach(n=>known.add(n));if($('carrier').value.trim()!==q)return;
-    $('carriers').innerHTML=data.names.map(n=>'<option value="'+esc(n)+'"></option>').join('')},250)});
+// ---------- Підказка перевізників (з уже внесених угод) ----------
+function fillCarriers(){$('carriers').innerHTML=[...new Set(state.deals.map(d=>d.carrier))].sort((a,b)=>a.localeCompare(b,'uk')).map(n=>'<option value="'+esc(n)+'"></option>').join('')}
 
 // ---------- Форма угоди ----------
 function newDeal(){return {number:'',payments:[{type:'Оплата',pct:'100',invoices:'1',date:today()}]}}
-function open(did){editing=did||null;const d=state.deals.find(d=>d.id===did);draft=d?[{number:d.number,payments:d.payments.map(p=>({...p}))}]:[newDeal()];$('formTitle').textContent=d?'Редагувати угоду':'Нова угода';$('carrier').value=d?d.carrier:'';$('carriers').innerHTML='';$('moreDeals').classList.toggle('hidden',!!d);$('delete').classList.toggle('hidden',!d);$('formError').textContent='';$('save').disabled=false;drawDraft();$('overlay').classList.add('open');$('carrier').focus()}
+function open(did){editing=did||null;const d=state.deals.find(d=>d.id===did);draft=d?[{number:d.number,payments:d.payments.map(p=>({...p}))}]:[newDeal()];$('formTitle').textContent=d?'Редагувати угоду':'Нова угода';$('carrier').value=d?d.carrier:'';fillCarriers();$('moreDeals').classList.toggle('hidden',!!d);$('delete').classList.toggle('hidden',!d);$('formError').textContent='';$('save').disabled=false;drawDraft();$('overlay').classList.add('open');$('carrier').focus()}
 function drawDraft(){$('dealBlocks').innerHTML=draft.map((d,i)=>'<div class="deal-block"><div class="block-head"><label for="num'+i+'">Номер угоди <span class="help" style="font-weight:400">(необов\'язково)</span></label><button class="edit" data-remove-deal="'+i+'" '+(draft.length===1?'disabled':'')+' aria-label="Видалити угоду з форми">×</button></div><input class="field" style="width:100%" id="num'+i+'" data-number="'+i+'" placeholder="Наприклад, 2355" value="'+esc(d.number)+'"><div class="payment-head"><span>Тип оплати</span><span>%</span><span>Рах.</span><span>Дата оплати</span><span></span></div>'+d.payments.map((p,j)=>'<div class="payment-row"><select class="field" data-p="'+i+','+j+',type" aria-label="Тип оплати">'+types.map(t=>'<option '+(p.type===t?'selected':'')+'>'+t+'</option>').join('')+'</select><input class="field" type="number" min="1" max="100" step="any" data-p="'+i+','+j+',pct" value="'+esc(p.pct)+'" placeholder="—" '+(p.type==='Оплата'?'disabled':'')+' aria-label="Відсоток"><input class="field" type="number" min="1" max="99" step="1" data-p="'+i+','+j+',invoices" value="'+esc(p.invoices||1)+'" aria-label="Кількість рахунків"><input class="field" type="date" value="'+esc(p.date)+'" data-p="'+i+','+j+',date" aria-label="Дата оплати"><button class="edit" data-remove="'+i+','+j+'" '+(d.payments.length===1?'disabled':'')+' aria-label="Видалити платіж">×</button></div>').join('')+'<button class="secondary small-btn" data-more="'+i+'">＋ Додати платіж</button><div class="progress"><span>Заплановано за угодою</span><strong id="sum'+i+'">'+sum(d)+'% / 100%</strong></div></div>').join('');
 $('dealBlocks').querySelectorAll('[data-number]').forEach(e=>e.oninput=()=>draft[+e.dataset.number].number=e.value);
 $('dealBlocks').querySelectorAll('[data-p]').forEach(e=>{e.oninput=()=>{let [i,j,k]=e.dataset.p.split(',');draft[i].payments[j][k]=e.value;if(k==='type'){if(e.value==='Оплата')draft[i].payments[j].pct='100';else if(+draft[i].payments[j].pct===100)draft[i].payments[j].pct='';drawDraft()}else $('sum'+i).textContent=sum(draft[i])+'% / 100%'}});
@@ -117,8 +110,7 @@ function close(){$('overlay').classList.remove('open');$('add').focus()}
 $('add').onclick=()=>open();$('close').onclick=close;$('cancel').onclick=close;let downOnBg=false;$('overlay').onmousedown=e=>{downOnBg=e.target===$('overlay')};$('overlay').onclick=e=>{if(downOnBg&&e.target===$('overlay'))close();downOnBg=false};document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('overlay').classList.contains('open'))close()});$('moreDeals').onclick=()=>{draft.push(newDeal());drawDraft()};
 
 $('save').onclick=async()=>{const carrier=$('carrier').value.trim(),error=$('formError');error.textContent='';
-  const original=state.deals.find(d=>d.id===editing);
-  if(!known.has(carrier)&&!(original&&original.carrier===carrier)){error.textContent='Оберіть перевізника зі списку FURA CRM.';return}
+  if(carrier.length<2){error.textContent='Вкажіть назву перевізника.';return}
   let used=new Set(state.deals.filter(d=>d.id!==editing).map(d=>d.carrier+'|'+d.number));
   for(const d of draft){d.number=d.number.trim();const label=d.number?'№ '+d.number:'без номера';if(d.number){if(used.has(carrier+'|'+d.number)){error.textContent='Угода № '+d.number+' уже існує.';return}used.add(carrier+'|'+d.number)}if(d.payments.some(p=>!p.date)){error.textContent='Угода '+label+': вкажіть дату кожного платежу.';return}if(d.payments.some(p=>!Number.isInteger(+p.invoices)||+p.invoices<1||+p.invoices>99)){error.textContent='Угода '+label+': кількість рахунків — від 1 до 99.';return}if(d.payments.some(p=>p.type!=='Оплата'&&String(p.pct).trim()!==''&&(!Number.isFinite(+p.pct)||+p.pct<=0||+p.pct>100))||sum(d)>100){error.textContent='Угода '+label+': відсоток більше нуля, а разом — не більше 100%.';return}}
   $('save').disabled=true;let saved=0;

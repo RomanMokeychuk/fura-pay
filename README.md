@@ -1,13 +1,12 @@
 # FURA PAY
 
 Графік оплат перевізникам. Вхід лише за запрошенням, дані в окремому проєкті Supabase.
-З FURA CRM береться тільки одне: назви перевізників для підказки в полі «Перевізник».
+Перевізники вводяться вручну; підказка — з уже внесених угод. Зв'язку з FURA CRM немає.
 
 ## Файли
 - `index.html`, `app.js`, `config.js` — сайт (GitHub Pages)
 - `sql/schema.sql` — таблиці, доступи, функції збереження
 - `sql/import-december.sql` — оплати перевізникам за грудень 2026 (49 записів)
-- `supabase/functions/carriers-search` — підказка перевізників з FURA (лише назви)
 - `supabase/functions/invite-user` — адміністратор додає користувачів
 
 ## Налаштування (один раз)
@@ -19,10 +18,7 @@
 5. **Створити себе**: Authentication → Users → Add user → Create new user (email + пароль, Auto Confirm).
    Потім у SQL Editor:
    `update public.profiles set role='admin', full_name='Мокейчук Роман' where email='ВАШ_EMAIL';`
-6. **Edge Functions** → створити `carriers-search` і `invite-user`, вставити код з папки `supabase/functions`.
-7. **Edge Functions → Secrets** (проєкт fura-pay):
-   - `FURA_URL` — Project URL проєкту **FURA** (logistics-crm)
-   - `FURA_SERVICE_KEY` — service_role key проєкту **FURA** (тільки сюди, ніколи в код сайту!)
+6. (За бажанням) **Edge Functions** → створити `invite-user` з папки `supabase/functions` — щоб додавати користувачів із сайту.
 8. **Імпорт грудня** (за бажанням): SQL Editor → `sql/import-december.sql` → Run (один раз).
 9. **config.js**: Project URL і anon key проєкту **fura-pay** (Settings → API). Закомітити на GitHub.
 
