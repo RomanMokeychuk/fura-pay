@@ -37,7 +37,7 @@ $$;
 create table public.deals (
   id uuid primary key default gen_random_uuid(),
   carrier text not null check (length(trim(carrier)) > 0),
-  number text not null check (length(trim(number)) > 0),
+  number text check (number is null or length(trim(number)) > 0), -- № угоди необов'язковий
   created_by uuid default auth.uid() references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -48,9 +48,10 @@ create table public.payments (
   id uuid primary key default gen_random_uuid(),
   deal_id uuid not null references public.deals(id) on delete cascade,
   type text not null check (type in ('Оплата','Передоплата','Доплата')),
-  pct numeric(7,4) not null check (pct > 0 and pct <= 100),
+  pct numeric(7,4) check (pct is null or (pct > 0 and pct <= 100)), -- % необов'язковий
+  invoices int not null default 1 check (invoices between 1 and 99), -- кількість рахунків
   pay_date date not null,
-  check (type <> 'Оплата' or pct = 100)
+  check (type <> 'Оплата' or pct is null or pct = 100)
 );
 create index payments_deal_idx on public.payments (deal_id);
 create index payments_date_idx on public.payments (pay_date);
@@ -83,23 +84,24 @@ create policy "history: active read"  on public.history  for select to authentic
 -- 4. Збереження угоди з платежами (одним кроком) + запис в історію
 create or replace function public.save_deal(p_id uuid, p_carrier text, p_number text, p_payments jsonb)
 returns uuid language plpgsql security definer set search_path = public as $$
-declare v_id uuid; v_old text; v_new text; v_sum numeric; v_name text;
+declare v_id uuid; v_old text; v_new text; v_sum numeric; v_name text; v_label text;
 begin
   if not public.is_active_user() then raise exception 'Немає доступу'; end if;
-  p_carrier := trim(coalesce(p_carrier, '')); p_number := trim(coalesce(p_number, ''));
-  if p_carrier = '' or p_number = '' then raise exception 'Вкажіть перевізника і номер угоди'; end if;
+  p_carrier := trim(coalesce(p_carrier, '')); p_number := nullif(trim(coalesce(p_number, '')), '');
+  if p_carrier = '' then raise exception 'Вкажіть перевізника'; end if;
+  v_label := coalesce('№ ' || p_number, 'без номера');
   if jsonb_typeof(p_payments) <> 'array' or jsonb_array_length(p_payments) = 0 then
     raise exception 'Додайте хоча б один платіж';
   end if;
-  select coalesce(sum((x->>'pct')::numeric), 0) into v_sum from jsonb_array_elements(p_payments) x;
-  if v_sum > 100 then raise exception 'Угода № %: разом більше 100%%', p_number; end if;
+  select coalesce(sum(nullif(x->>'pct', '')::numeric), 0) into v_sum from jsonb_array_elements(p_payments) x;
+  if v_sum > 100 then raise exception 'Угода %: разом більше 100%%', v_label; end if;
 
   select coalesce(nullif(full_name, ''), email) into v_name from public.profiles where id = auth.uid();
 
   if p_id is null then
     insert into public.deals (carrier, number) values (p_carrier, p_number) returning id into v_id;
   else
-    select string_agg(type || ' ' || pct::float8 || '% — ' || to_char(pay_date, 'DD.MM.YYYY'), '; ' order by pay_date)
+    select string_agg(type || coalesce(' ' || pct::float8 || '%', '') || case when invoices > 1 then ' (' || invoices || ' рах.)' else '' end || ' — ' || to_char(pay_date, 'DD.MM.YYYY'), '; ' order by pay_date)
       into v_old from public.payments where deal_id = p_id;
     update public.deals set carrier = p_carrier, number = p_number, updated_at = now()
       where id = p_id returning id into v_id;
@@ -107,20 +109,21 @@ begin
     delete from public.payments where deal_id = v_id;
   end if;
 
-  insert into public.payments (deal_id, type, pct, pay_date)
-    select v_id, x->>'type', (x->>'pct')::numeric, (x->>'date')::date from jsonb_array_elements(p_payments) x;
+  insert into public.payments (deal_id, type, pct, invoices, pay_date)
+    select v_id, x->>'type', nullif(x->>'pct', '')::numeric, coalesce(nullif(x->>'invoices', '')::int, 1), (x->>'date')::date
+    from jsonb_array_elements(p_payments) x;
 
-  select string_agg(type || ' ' || pct::float8 || '% — ' || to_char(pay_date, 'DD.MM.YYYY'), '; ' order by pay_date)
+  select string_agg(type || coalesce(' ' || pct::float8 || '%', '') || case when invoices > 1 then ' (' || invoices || ' рах.)' else '' end || ' — ' || to_char(pay_date, 'DD.MM.YYYY'), '; ' order by pay_date)
     into v_new from public.payments where deal_id = v_id;
 
   insert into public.history (action, detail, user_id, user_name) values (
-    case when p_id is null then 'Додано угоду № ' else 'Змінено угоду № ' end || p_number,
+    case when p_id is null then 'Додано угоду ' else 'Змінено угоду ' end || v_label,
     p_carrier || case when p_id is null then ' | ' || v_new
                       else ' | Було: ' || coalesce(v_old, '—') || ' | Стало: ' || v_new end,
     auth.uid(), v_name);
   return v_id;
 exception when unique_violation then
-  raise exception 'Угода № % уже існує для цього перевізника', p_number;
+  raise exception 'Угода % уже існує для цього перевізника', v_label;
 end $$;
 
 create or replace function public.delete_deal(p_id uuid) returns void
@@ -129,10 +132,10 @@ declare v_number text; v_carrier text; v_name text;
 begin
   if not public.is_active_user() then raise exception 'Немає доступу'; end if;
   delete from public.deals where id = p_id returning number, carrier into v_number, v_carrier;
-  if v_number is null then raise exception 'Угоду не знайдено'; end if;
+  if v_carrier is null then raise exception 'Угоду не знайдено'; end if;
   select coalesce(nullif(full_name, ''), email) into v_name from public.profiles where id = auth.uid();
   insert into public.history (action, detail, user_id, user_name)
-    values ('Видалено угоду № ' || v_number, v_carrier, auth.uid(), v_name);
+    values ('Видалено угоду ' || coalesce('№ ' || v_number, 'без номера'), v_carrier, auth.uid(), v_name);
 end $$;
 
 -- 5. Права (Supabase з 30.10.2025 не видає їх новим таблицям автоматично)

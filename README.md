@@ -6,6 +6,7 @@
 ## Файли
 - `index.html`, `app.js`, `config.js` — сайт (GitHub Pages)
 - `sql/schema.sql` — таблиці, доступи, функції збереження
+- `sql/import-december.sql` — оплати перевізникам за грудень 2026 (49 записів)
 - `supabase/functions/carriers-search` — підказка перевізників з FURA (лише назви)
 - `supabase/functions/invite-user` — адміністратор додає користувачів
 
@@ -22,7 +23,8 @@
 7. **Edge Functions → Secrets** (проєкт fura-pay):
    - `FURA_URL` — Project URL проєкту **FURA** (logistics-crm)
    - `FURA_SERVICE_KEY` — service_role key проєкту **FURA** (тільки сюди, ніколи в код сайту!)
-8. **config.js**: Project URL і anon key проєкту **fura-pay** (Settings → API). Закомітити на GitHub.
+8. **Імпорт грудня** (за бажанням): SQL Editor → `sql/import-december.sql` → Run (один раз).
+9. **config.js**: Project URL і anon key проєкту **fura-pay** (Settings → API). Закомітити на GitHub.
 
 ## Користувачі
 Налаштування → Користувачі: email, ПІБ, тимчасовий пароль → «Додати». Акаунт створюється одразу,
